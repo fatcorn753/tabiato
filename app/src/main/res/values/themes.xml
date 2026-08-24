@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 画面は Compose 側で組むので、Activity のテーマは枠だけあればよい。
+         端末標準のテーマを使い、依存を増やさない。 -->
+    <style name="Theme.Tabiato" parent="@android:style/Theme.Material.Light.NoActionBar" />
+</resources>

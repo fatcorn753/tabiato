@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">旅跡</string>
+
+    <string name="tracking_channel_name">足跡の記録</string>
+    <string name="tracking_notification_title">足跡を記録中</string>
+    <string name="tracking_notification_text">通った場所が地図に残ります</string>
+
+    <string name="permission_title">足跡を記録するための準備</string>
+    <string name="permission_location_rationale">通った道を地図に塗るために、位置情報が必要です。</string>
+    <string name="permission_background_rationale">アプリを開いていない間も記録するには、位置情報の設定で「常に許可」を選ぶ必要があります。</string>
+    <string name="permission_notification_rationale">記録中であることを知らせる通知の許可が必要です。</string>
+    <string name="permission_grant">許可する</string>
+    <string name="permission_open_settings">設定を開く</string>
+
+    <string name="tracking_start">記録を開始</string>
+    <string name="tracking_stop">記録を停止</string>
+    <string name="stats_cells">塗ったマス</string>
+    <string name="stats_new_today">今日の新規</string>
+</resources>

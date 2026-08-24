@@ -1,0 +1,221 @@
+package com.tatu.tabiato.track
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.location.Location
+import android.os.Build
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.tatu.tabiato.MainActivity
+import com.tatu.tabiato.R
+import com.tatu.tabiato.TabiatoApp
+import com.tatu.tabiato.mesh.Fix
+import com.tatu.tabiato.mesh.TrackPainter
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * 足跡を常時記録するフォアグラウンドサービス。
+ *
+ * Android では、画面が消えている間も位置情報を取り続けるにはフォアグラウンドサービスが要る。
+ * 常駐通知が1つ出るのはその代償で、消す方法は無い（OS の仕様）。
+ */
+class TrackingService : LifecycleService() {
+
+    private lateinit var fused: FusedLocationProviderClient
+    private lateinit var painter: TrackPainter
+    private var requesting = false
+
+    private val callback = object : LocationCallback() {
+        override fun onLocationResult(result: LocationResult) {
+            result.locations.forEach(::handleLocation)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        fused = LocationServices.getFusedLocationProviderClient(this)
+        painter = TrackPainter(app().repository.grid)
+        createChannel()
+        _isRunning.value = true
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+
+        // Android 14 以降は、通知を出すときに「なぜ常駐するのか」の種別申告が必須。
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            buildNotification(),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            } else {
+                0
+            },
+        )
+
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        startUpdates()
+        // 端末がメモリ不足でサービスを殺しても、余裕ができたら復帰させる。
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        if (requesting) {
+            fused.removeLocationUpdates(callback)
+            requesting = false
+        }
+        _isRunning.value = false
+        super.onDestroy()
+    }
+
+    private fun startUpdates() {
+        if (requesting) return
+        if (!hasLocationPermission(this)) {
+            Log.w(TAG, "位置情報の権限が無いので記録を開始できない")
+            stopSelf()
+            return
+        }
+
+        val request = LocationRequest.Builder(PRIORITY, INTERVAL_MILLIS)
+            // 早く来るぶんには受け取る。他アプリが GPS を回していれば精度の良い点が只で手に入る。
+            .setMinUpdateIntervalMillis(MIN_INTERVAL_MILLIS)
+            // 立ち止まっている間は測位させない。常時記録の電池持ちはここで決まる。
+            .setMinUpdateDistanceMeters(MIN_DISTANCE_METERS)
+            // 精度が出るまで待たない。待つと最初の1点が数十秒遅れる。
+            .setWaitForAccurateLocation(false)
+            .build()
+
+        try {
+            fused.requestLocationUpdates(request, callback, mainLooper)
+            requesting = true
+        } catch (e: SecurityException) {
+            // 実行中に権限を取り消されるとここに来る。
+            Log.w(TAG, "位置情報の権限が取り消された", e)
+            stopSelf()
+        }
+    }
+
+    private fun handleLocation(location: Location) {
+        val fix = Fix(
+            latitude = location.latitude,
+            longitude = location.longitude,
+            timeMillis = location.time,
+            accuracyMeters = if (location.hasAccuracy()) location.accuracy.toDouble() else Double.MAX_VALUE,
+        )
+        val result = painter.accept(fix)
+
+        lifecycleScope.launch {
+            app().repository.record(
+                fix = fix,
+                result = result,
+                speedMps = if (location.hasSpeed()) location.speed else null,
+                altitudeMeters = if (location.hasAltitude()) location.altitude else null,
+            )
+        }
+    }
+
+    private fun app() = application as TabiatoApp
+
+    // ---- 通知 ---------------------------------------------------------------
+
+    private fun createChannel() {
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.tracking_channel_name),
+            // 音も出さず、通知欄でも下の方に置く。常駐する通知なので目立たせない。
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            setShowBadge(false)
+        }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(): Notification {
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.tracking_notification_title))
+            .setContentText(getString(R.string.tracking_notification_text))
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "TrackingService"
+        private const val CHANNEL_ID = "tracking"
+        private const val NOTIFICATION_ID = 1
+        const val ACTION_STOP = "com.tatu.tabiato.STOP_TRACKING"
+
+        private val _isRunning = MutableStateFlow(false)
+
+        /** 画面のボタン表示に使う。 */
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        /**
+         * 省電力側に倒してある。Wi-Fi と基地局も併用するので誤差は 20〜60m 程度になるが、
+         * 1マスが約63mなので実用になる。GPS を回し続ける高精度指定は電池の減りが桁違い。
+         */
+        private val PRIORITY = Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        private const val INTERVAL_MILLIS = 30_000L
+        private const val MIN_INTERVAL_MILLIS = 10_000L
+        private const val MIN_DISTANCE_METERS = 30f
+
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, TrackingService::class.java))
+        }
+
+        fun stop(context: Context) {
+            context.startService(
+                Intent(context, TrackingService::class.java).setAction(ACTION_STOP),
+            )
+        }
+
+        fun hasLocationPermission(context: Context): Boolean =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+
+        /** 画面を閉じていても記録し続けるには、これも要る。 */
+        fun hasBackgroundPermission(context: Context): Boolean =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
+    }
+}
