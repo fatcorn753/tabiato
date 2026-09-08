@@ -1,10 +1,10 @@
-package com.tatu.tabiato.map
+package com.fatcorn753.tabiato.map
 
 import android.graphics.Bitmap
 import com.google.android.gms.maps.model.Tile
 import com.google.android.gms.maps.model.TileProvider
-import com.tatu.tabiato.mesh.MeshRasterizer
-import com.tatu.tabiato.mesh.VisitedCellIndex
+import com.fatcorn753.tabiato.mesh.MeshRasterizer
+import com.fatcorn753.tabiato.mesh.VisitedCellIndex
 import java.io.ByteArrayOutputStream
 
 /**

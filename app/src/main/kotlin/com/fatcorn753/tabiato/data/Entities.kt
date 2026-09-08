@@ -1,4 +1,4 @@
-package com.tatu.tabiato.data
+package com.fatcorn753.tabiato.data
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
@@ -10,7 +10,7 @@ import androidx.room.PrimaryKey
  *
  * マス番号は x と y の整数2つだが、`cell_key` として Long 1個に詰めて主キーにしている。
  * こうすると「この一覧のマスをまとめて更新」が `IN (...)` 一発で書ける。
- * 描画に必要な範囲検索はメモリ上の索引([com.tatu.tabiato.mesh.VisitedCellIndex])が担うので、
+ * 描画に必要な範囲検索はメモリ上の索引([com.fatcorn753.tabiato.mesh.VisitedCellIndex])が担うので、
  * DB 側で x と y を分ける必要はない。
  *
  * `zoom` も主キーに含めてある。後でメッシュ幅を変えたくなったとき、

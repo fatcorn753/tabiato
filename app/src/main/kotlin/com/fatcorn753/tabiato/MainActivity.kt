@@ -1,4 +1,4 @@
-package com.tatu.tabiato
+package com.fatcorn753.tabiato
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -22,10 +22,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
-import com.tatu.tabiato.map.MapScreen
-import com.tatu.tabiato.track.PermissionStep
-import com.tatu.tabiato.track.TrackingService
-import com.tatu.tabiato.track.rememberLocationPermissionState
+import com.fatcorn753.tabiato.map.MapScreen
+import com.fatcorn753.tabiato.track.PermissionStep
+import com.fatcorn753.tabiato.track.TrackingService
+import com.fatcorn753.tabiato.track.rememberLocationPermissionState
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

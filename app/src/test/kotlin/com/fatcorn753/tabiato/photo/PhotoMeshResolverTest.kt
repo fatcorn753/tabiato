@@ -1,6 +1,6 @@
-package com.tatu.tabiato.photo
+package com.fatcorn753.tabiato.photo
 
-import com.tatu.tabiato.mesh.MeshGrid
+import com.fatcorn753.tabiato.mesh.MeshGrid
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule

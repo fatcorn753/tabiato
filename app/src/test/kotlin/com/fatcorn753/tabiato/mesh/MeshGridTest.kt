@@ -1,4 +1,4 @@
-package com.tatu.tabiato.mesh
+package com.fatcorn753.tabiato.mesh
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

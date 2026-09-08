@@ -1,7 +1,7 @@
-package com.tatu.tabiato.photo
+package com.fatcorn753.tabiato.photo
 
 import androidx.exifinterface.media.ExifInterface
-import com.tatu.tabiato.mesh.MeshGrid
+import com.fatcorn753.tabiato.mesh.MeshGrid
 import java.io.File
 
 /**

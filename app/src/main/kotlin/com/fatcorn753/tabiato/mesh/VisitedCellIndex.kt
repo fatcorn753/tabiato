@@ -1,4 +1,4 @@
-package com.tatu.tabiato.mesh
+package com.fatcorn753.tabiato.mesh
 
 /**
  * 訪問済みマスを、描画時に「この範囲のマスだけ」を高速に取り出せる形で持つ。

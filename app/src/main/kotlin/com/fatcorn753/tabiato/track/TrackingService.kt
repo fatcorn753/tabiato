@@ -1,4 +1,4 @@
-package com.tatu.tabiato.track
+package com.fatcorn753.tabiato.track
 
 import android.Manifest
 import android.app.Notification
@@ -23,11 +23,11 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import com.tatu.tabiato.MainActivity
-import com.tatu.tabiato.R
-import com.tatu.tabiato.TabiatoApp
-import com.tatu.tabiato.mesh.Fix
-import com.tatu.tabiato.mesh.TrackPainter
+import com.fatcorn753.tabiato.MainActivity
+import com.fatcorn753.tabiato.R
+import com.fatcorn753.tabiato.TabiatoApp
+import com.fatcorn753.tabiato.mesh.Fix
+import com.fatcorn753.tabiato.mesh.TrackPainter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -177,7 +177,7 @@ class TrackingService : LifecycleService() {
         private const val TAG = "TrackingService"
         private const val CHANNEL_ID = "tracking"
         private const val NOTIFICATION_ID = 1
-        const val ACTION_STOP = "com.tatu.tabiato.STOP_TRACKING"
+        const val ACTION_STOP = "com.fatcorn753.tabiato.STOP_TRACKING"
 
         private val _isRunning = MutableStateFlow(false)
 

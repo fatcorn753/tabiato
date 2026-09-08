@@ -1,8 +1,8 @@
-package com.tatu.tabiato
+package com.fatcorn753.tabiato
 
 import android.app.Application
-import com.tatu.tabiato.data.FootprintRepository
-import com.tatu.tabiato.data.TabiatoDatabase
+import com.fatcorn753.tabiato.data.FootprintRepository
+import com.fatcorn753.tabiato.data.TabiatoDatabase
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob

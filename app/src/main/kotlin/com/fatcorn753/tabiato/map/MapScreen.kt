@@ -1,4 +1,4 @@
-package com.tatu.tabiato.map
+package com.fatcorn753.tabiato.map
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,9 +34,9 @@ import com.google.maps.android.compose.MapType
 import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.TileOverlay
 import com.google.maps.android.compose.rememberCameraPositionState
-import com.tatu.tabiato.data.FootprintRepository
-import com.tatu.tabiato.mesh.MeshRasterizer
-import com.tatu.tabiato.mesh.MeshStyle
+import com.fatcorn753.tabiato.data.FootprintRepository
+import com.fatcorn753.tabiato.mesh.MeshRasterizer
+import com.fatcorn753.tabiato.mesh.MeshStyle
 
 @Composable
 fun MapScreen(

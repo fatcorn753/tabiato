@@ -1,9 +1,9 @@
-package com.tatu.tabiato.data
+package com.fatcorn753.tabiato.data
 
-import com.tatu.tabiato.mesh.Fix
-import com.tatu.tabiato.mesh.MeshGrid
-import com.tatu.tabiato.mesh.PaintResult
-import com.tatu.tabiato.mesh.VisitedCellIndex
+import com.fatcorn753.tabiato.mesh.Fix
+import com.fatcorn753.tabiato.mesh.MeshGrid
+import com.fatcorn753.tabiato.mesh.PaintResult
+import com.fatcorn753.tabiato.mesh.VisitedCellIndex
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

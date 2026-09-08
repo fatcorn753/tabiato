@@ -16,11 +16,11 @@ val mapsApiKey: String = Properties().apply {
 }.getProperty("MAPS_API_KEY") ?: ""
 
 android {
-    namespace = "com.tatu.tabiato"
+    namespace = "com.fatcorn753.tabiato"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.tatu.tabiato"
+        applicationId = "com.fatcorn753.tabiato"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

@@ -1,4 +1,4 @@
-package com.tatu.tabiato.data
+package com.fatcorn753.tabiato.data
 
 import androidx.room.Dao
 import androidx.room.Insert

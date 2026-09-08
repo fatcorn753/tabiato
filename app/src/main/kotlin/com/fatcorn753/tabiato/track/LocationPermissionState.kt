@@ -1,4 +1,4 @@
-package com.tatu.tabiato.track
+package com.fatcorn753.tabiato.track
 
 import android.Manifest
 import android.app.Activity
