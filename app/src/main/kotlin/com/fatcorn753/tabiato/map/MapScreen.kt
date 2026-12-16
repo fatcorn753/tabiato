@@ -11,23 +11,28 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -35,7 +40,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,9 +62,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -68,7 +79,7 @@ import com.fatcorn753.tabiato.data.GpxCodec
 import com.fatcorn753.tabiato.data.MapStyleType
 import com.fatcorn753.tabiato.data.PhotoPinEntity
 import com.fatcorn753.tabiato.data.UserSettings
-import com.fatcorn753.tabiato.mesh.MeshRasterizer
+import com.fatcorn753.tabiato.mesh.MeshGrid
 import com.fatcorn753.tabiato.mesh.MeshStyle
 import com.fatcorn753.tabiato.mesh.RenderMode
 import com.fatcorn753.tabiato.photo.PhotoScanResult
@@ -78,18 +89,6 @@ import com.fatcorn753.tabiato.track.LocationPermissionState
 import com.fatcorn753.tabiato.track.PermissionStep
 import com.fatcorn753.tabiato.track.TrackingService
 import com.google.android.gms.location.LocationServices
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.model.BitmapDescriptorFactory
-import com.google.android.gms.maps.model.CameraPosition
-import com.google.android.gms.maps.model.LatLng
-import com.google.maps.android.compose.GoogleMap
-import com.google.maps.android.compose.MapProperties
-import com.google.maps.android.compose.MapType
-import com.google.maps.android.compose.MapUiSettings
-import com.google.maps.android.compose.Marker
-import com.google.maps.android.compose.MarkerState
-import com.google.maps.android.compose.TileOverlay
-import com.google.maps.android.compose.rememberCameraPositionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -111,6 +110,7 @@ fun MapScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
 
     val settings by preferences.settings.collectAsStateWithLifecycle(initialValue = UserSettings())
     val trackingProfile by TrackingService.profile.collectAsStateWithLifecycle()
@@ -123,7 +123,6 @@ fun MapScreen(
     val photoPins by repository.photoPins.collectAsStateWithLifecycle(initialValue = emptyList())
     val firstRecordedAt by repository.firstRecordedAt.collectAsStateWithLifecycle(initialValue = null)
 
-    // 日付を跨いでアプリに戻ってきたときも「今日の新規」やバッテリー最適化状態が更新されるようにする。
     var todayStart by remember { mutableLongStateOf(startOfToday()) }
     var weekStart by remember { mutableLongStateOf(startOfWeek()) }
     var monthStart by remember { mutableLongStateOf(startOfMonth()) }
@@ -147,10 +146,46 @@ fun MapScreen(
     var selectedPhotos by remember { mutableStateOf<List<PhotoPinEntity>?>(null) }
     var permissionBannerDismissed by remember { mutableStateOf(false) }
 
+    // お店・場所検索の状態
+    var searchQuery by remember { mutableStateOf("") }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchResults by remember { mutableStateOf<List<PlaceResult>>(emptyList()) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var selectedPlace by remember { mutableStateOf<PlaceResult?>(null) }
+    var showPlaceSheet by remember { mutableStateOf(false) }
+
+    // 地図カメラ・現在地
+    val mapHolder = remember { OsmMapControllerHolder() }
+    var cameraCommand by remember { mutableStateOf<CameraMoveCommand?>(null) }
+    var lastKnownLatLon by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+
+    // 写真スキャン・GPX 操作の状態
     var isScanningPhotos by remember { mutableStateOf(false) }
     var photoScanProgress by remember { mutableStateOf<PhotoScanResult?>(null) }
     var isBusyDataOp by remember { mutableStateOf(false) }
     var settingsStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    fun performSearch() {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) return
+        keyboard?.hide()
+        scope.launch {
+            isSearching = true
+            searchError = null
+            try {
+                val results = PlaceSearchClient.search(q, viewbox = mapHolder.currentBounds())
+                searchResults = results
+                if (results.isEmpty()) {
+                    searchError = "「$q」に一致する場所が見つかりませんでした"
+                }
+            } catch (e: Exception) {
+                searchResults = emptyList()
+                searchError = "検索に失敗しました（通信環境を確認してください）"
+            } finally {
+                isSearching = false
+            }
+        }
+    }
 
     fun launchPhotoScan() {
         if (isScanningPhotos) return
@@ -240,7 +275,6 @@ fun MapScreen(
         }
     }
 
-    // 同じセルの写真は1本のピンにまとめて描画負荷を抑える（最大300箇所）。
     val groupedPhotoPins = remember(photoPins) {
         photoPins.groupBy { it.cellKey }.values.take(MAX_MAP_PHOTO_PINS)
     }
@@ -253,93 +287,56 @@ fun MapScreen(
         )
     }
 
-    // マスが増えるかスタイルが変わったら新しい提供元に差し替える。地図側がタイルを描き直す。
-    val tileProvider = remember(index, meshStyle) {
-        MeshTileProvider(
-            rasterizer = MeshRasterizer(repository.grid, meshStyle),
-            currentIndex = { index },
-        )
-    }
-
-    val cameraPositionState = rememberCameraPositionState {
-        position = CameraPosition.fromLatLngZoom(TOKYO, DEFAULT_ZOOM)
-    }
-
     val fusedClient = remember(context) { LocationServices.getFusedLocationProviderClient(context) }
 
-    // 起動時に現在地（取れなければ最新の記録地点）へ一度だけ自動で移動する。
+    // 起動時に現在地（取れなければ最新の記録地点）へ一度だけ移動する。
     LaunchedEffect(hasLocationPermission) {
         if (!hasLocationPermission) return@LaunchedEffect
-        val fallback = repository.latestTrackPoint()?.let { LatLng(it.latitude, it.longitude) }
+        val fallback = repository.latestTrackPoint()?.let { it.latitude to it.longitude }
         fusedClient.lastLocation
             .addOnSuccessListener { loc ->
-                val target = loc?.let { LatLng(it.latitude, it.longitude) } ?: fallback
+                val target = loc?.let { it.latitude to it.longitude } ?: fallback
                 if (target != null) {
-                    cameraPositionState.position = CameraPosition.fromLatLngZoom(target, DEFAULT_ZOOM)
+                    lastKnownLatLon = target
+                    cameraCommand = CameraMoveCommand(target.first, target.second, DEFAULT_ZOOM, animate = false)
                 }
             }
             .addOnFailureListener {
                 if (fallback != null) {
-                    cameraPositionState.position = CameraPosition.fromLatLngZoom(fallback, DEFAULT_ZOOM)
+                    lastKnownLatLon = fallback
+                    cameraCommand = CameraMoveCommand(fallback.first, fallback.second, DEFAULT_ZOOM, animate = false)
                 }
             }
     }
-
-    val mapType = when (settings.mapStyle) {
-        MapStyleType.NORMAL -> MapType.NORMAL
-        MapStyleType.SATELLITE -> MapType.SATELLITE
-        MapStyleType.TERRAIN -> MapType.TERRAIN
-    }
-
-    val safeInsets = WindowInsets.safeDrawing.asPaddingValues()
 
     Box(modifier = modifier.fillMaxSize()) {
-        GoogleMap(
+        OsmMapView(
+            grid = repository.grid,
+            index = index,
+            meshStyle = meshStyle,
+            mapStyle = settings.mapStyle,
+            hasLocationPermission = hasLocationPermission,
+            showPhotoPins = settings.showPhotoPins,
+            groupedPhotoPins = groupedPhotoPins,
+            selectedPlace = selectedPlace,
+            cameraCommand = cameraCommand,
+            controllerHolder = mapHolder,
+            onPhotoPinClick = { selectedPhotos = it },
+            onSearchPinClick = {
+                selectedPlace = it
+                showPlaceSheet = true
+            },
+            onMapLongPress = { lat, lon ->
+                scope.launch {
+                    val place = PlaceSearchClient.reverse(lat, lon)
+                    selectedPlace = place
+                    showPlaceSheet = true
+                }
+            },
             modifier = Modifier.fillMaxSize(),
-            cameraPositionState = cameraPositionState,
-            // 地図は画面いっぱいに描くが、Google ロゴは下のカードに隠れないよう余白の内側に収める。
-            contentPadding = PaddingValues(
-                top = safeInsets.calculateTopPadding() + 8.dp,
-                bottom = CARD_RESERVED_HEIGHT,
-                start = 8.dp,
-                end = 8.dp,
-            ),
-            properties = MapProperties(
-                isMyLocationEnabled = hasLocationPermission,
-                mapType = mapType,
-            ),
-            uiSettings = MapUiSettings(
-                // 自前のフローティングボタンで現在地移動を提供するため、SDK 既定ボタンは隠す。
-                myLocationButtonEnabled = false,
-                zoomControlsEnabled = false,
-                compassEnabled = true,
-            ),
-        ) {
-            TileOverlay(tileProvider = tileProvider)
+        )
 
-            if (settings.showPhotoPins && groupedPhotoPins.isNotEmpty()) {
-                val pinIcon = remember {
-                    BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_ORANGE)
-                }
-                groupedPhotoPins.forEach { group ->
-                    val rep = group.first()
-                    val markerState = remember(rep.cellKey) {
-                        MarkerState(position = LatLng(rep.latitude, rep.longitude))
-                    }
-                    Marker(
-                        state = markerState,
-                        title = if (group.size == 1) "写真" else "写真 ${group.size}枚",
-                        icon = pinIcon,
-                        onClick = {
-                            selectedPhotos = group
-                            true
-                        },
-                    )
-                }
-            }
-        }
-
-        // 上部オーバーレイ: 権限案内バナー + 記録状態バッジ / 右上操作ボタン
+        // 上部オーバーレイ: 検索バー + ステータス/現在地ボタン + 検索結果 + 権限バナー
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -348,6 +345,126 @@ fun MapScreen(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // お店・場所検索バー（右端に設定ボタン）
+            PlaceSearchBar(
+                query = searchQuery,
+                isSearching = isSearching,
+                onQueryChange = {
+                    searchQuery = it
+                    if (it.isBlank()) {
+                        searchResults = emptyList()
+                        searchError = null
+                    }
+                },
+                onSearch = ::performSearch,
+                onClear = {
+                    searchQuery = ""
+                    searchResults = emptyList()
+                    searchError = null
+                    keyboard?.hide()
+                },
+                onOpenSettings = { showSettingsSheet = true },
+            )
+
+            // 検索結果ドロップダウン
+            if (searchResults.isNotEmpty() || searchError != null) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (searchError != null && searchResults.isEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = searchError!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = { searchError = null },
+                                modifier = Modifier.size(28.dp),
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "閉じる", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
+                        ) {
+                            items(searchResults) { place ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedPlace = place
+                                            showPlaceSheet = true
+                                            searchResults = emptyList()
+                                            searchError = null
+                                            cameraCommand = CameraMoveCommand(
+                                                latitude = place.latitude,
+                                                longitude = place.longitude,
+                                                zoom = 16.5,
+                                                animate = true,
+                                            )
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Place,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = place.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            place.categoryLabel?.let { cat ->
+                                                Text(
+                                                    text = cat,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = place.address,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 記録ステータス（タップでも ON/OFF 可能） + 現在地ボタン
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -356,38 +473,28 @@ fun MapScreen(
                 StatusPill(
                     isTracking = isTracking,
                     modeLabel = trackingProfile.statusLabel,
+                    onClick = onToggleTracking,
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SmallFloatingActionButton(
-                        onClick = {
-                            if (!hasLocationPermission) return@SmallFloatingActionButton
-                            fusedClient.lastLocation.addOnSuccessListener { loc ->
-                                if (loc != null) {
-                                    scope.launch {
-                                        cameraPositionState.animate(
-                                            CameraUpdateFactory.newLatLngZoom(
-                                                LatLng(loc.latitude, loc.longitude),
-                                                maxOf(cameraPositionState.position.zoom, DEFAULT_ZOOM),
-                                            ),
-                                        )
-                                    }
-                                }
+                SmallFloatingActionButton(
+                    onClick = {
+                        if (!hasLocationPermission) return@SmallFloatingActionButton
+                        fusedClient.lastLocation.addOnSuccessListener { loc ->
+                            if (loc != null) {
+                                lastKnownLatLon = loc.latitude to loc.longitude
+                                cameraCommand = CameraMoveCommand(
+                                    latitude = loc.latitude,
+                                    longitude = loc.longitude,
+                                    zoom = maxOf(mapHolder.currentZoom(), DEFAULT_ZOOM),
+                                    animate = true,
+                                )
                             }
-                        },
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ) {
-                        Icon(Icons.Rounded.MyLocation, contentDescription = "現在地へ移動")
-                    }
-
-                    SmallFloatingActionButton(
-                        onClick = { showSettingsSheet = true },
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ) {
-                        Icon(Icons.Rounded.Settings, contentDescription = "設定")
-                    }
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Icon(Icons.Rounded.MyLocation, contentDescription = "現在地へ移動")
                 }
             }
 
@@ -403,91 +510,128 @@ fun MapScreen(
             }
         }
 
-        // 下部サマリー＆操作カード
-        Card(
+        // 下部エリア: 地図出典 + サマリー＆操作カード
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(12.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
                 .fillMaxWidth(),
-            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Column(Modifier.padding(14.dp)) {
-                // 統計行（タップで詳細統計シートを開く）
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable { showStatsSheet = true }
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Stat("塗ったマス", "%,d".format(cellCount))
-                    Stat("今日の新規", "+%,d".format(newToday))
-                    Stat("面積の目安", formatArea(areaKm2(cellCount, repository)))
-                    Icon(
-                        imageVector = Icons.Rounded.BarChart,
-                        contentDescription = "詳しい統計を見る",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+            Text(
+                text = when (settings.mapStyle) {
+                    MapStyleType.OSM -> "© OpenStreetMap contributors"
+                    MapStyleType.GSI_PALE, MapStyleType.GSI_PHOTO -> "地図データ: 国土地理院"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .background(
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+                        MaterialTheme.shapes.extraSmall,
                     )
-                }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
 
-                Spacer(Modifier.height(10.dp))
-
-                // 表示モード切替 + 記録トグル
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        RenderMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = settings.renderMode == mode,
-                                onClick = { scope.launch { preferences.setRenderMode(mode) } },
-                                label = {
-                                    Text(
-                                        text = when (mode) {
-                                            RenderMode.FILL -> "塗り"
-                                            RenderMode.FOG -> "霧"
-                                            RenderMode.HEATMAP -> "熱"
-                                        },
-                                    )
-                                },
-                            )
-                        }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable { showStatsSheet = true }
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Stat("塗ったマス", "%,d".format(cellCount))
+                        Stat("今日の新規", "+%,d".format(newToday))
+                        Stat("面積の目安", formatArea(areaKm2(cellCount, repository)))
+                        Icon(
+                            imageVector = Icons.Rounded.BarChart,
+                            contentDescription = "詳しい統計を見る",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
 
-                    Button(
-                        onClick = onToggleTracking,
-                        colors = if (isTracking) {
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        } else {
-                            ButtonDefaults.buttonColors()
-                        },
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = if (isTracking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            if (isTracking) {
-                                stringResource(R.string.tracking_stop)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            RenderMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = settings.renderMode == mode,
+                                    onClick = { scope.launch { preferences.setRenderMode(mode) } },
+                                    label = {
+                                        Text(
+                                            text = when (mode) {
+                                                RenderMode.FILL -> "塗り"
+                                                RenderMode.FOG -> "霧"
+                                                RenderMode.HEATMAP -> "熱"
+                                            },
+                                        )
+                                    },
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = onToggleTracking,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            colors = if (isTracking) {
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                )
                             } else {
-                                stringResource(R.string.tracking_start)
+                                ButtonDefaults.buttonColors()
                             },
-                        )
+                        ) {
+                            Icon(
+                                imageVector = if (isTracking) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (isTracking) {
+                                    stringResource(R.string.tracking_stop)
+                                } else {
+                                    stringResource(R.string.tracking_start)
+                                },
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showPlaceSheet && selectedPlace != null) {
+        val place = selectedPlace!!
+        val cellKey = repository.grid.cellOf(place.latitude, place.longitude)
+        val visitCount = index.visitCountOf(cellKey)
+        val dist = lastKnownLatLon?.let { (lat, lon) ->
+            MeshGrid.distanceMeters(lat, lon, place.latitude, place.longitude)
+        }
+        PlaceDetailBottomSheet(
+            place = place,
+            visitCountAtPlace = visitCount,
+            distanceMeters = dist,
+            onClearPin = { selectedPlace = null },
+            onDismiss = { showPlaceSheet = false },
+        )
     }
 
     selectedPhotos?.let { photos ->
@@ -566,14 +710,103 @@ fun MapScreen(
 }
 
 @Composable
+private fun PlaceSearchBar(
+    query: String,
+    isSearching: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onClear: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        shadowElevation = 3.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (isSearching) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "検索",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clickable(onClick = onSearch),
+                )
+            }
+
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "お店・駅・場所を検索（長押しで調査）",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (query.isNotEmpty()) {
+                IconButton(onClick = onClear, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "クリア",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            IconButton(onClick = onOpenSettings, modifier = Modifier.size(38.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "設定",
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun StatusPill(
     isTracking: Boolean,
     modeLabel: String,
+    onClick: () -> Unit,
 ) {
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         shadowElevation = 2.dp,
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -753,9 +986,5 @@ private fun startOfMonth(): Long {
     return cal.timeInMillis
 }
 
-private val TOKYO = LatLng(35.681236, 139.767125)
-private const val DEFAULT_ZOOM = 15f
+private const val DEFAULT_ZOOM = 15.5
 private const val MAX_MAP_PHOTO_PINS = 300
-
-/** 下部のカードが覆う高さ。地図SDK のロゴをこの上に逃がす。 */
-private val CARD_RESERVED_HEIGHT = 160.dp

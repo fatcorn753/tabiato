@@ -1,5 +1,3 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -7,13 +5,6 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
-
-// Maps の API キーは local.properties から読む（git に入れないため）。
-// 未設定でもビルドは通り、地図だけがグレーになる。メッシュ部分の開発はキー無しで進められる。
-val mapsApiKey: String = Properties().apply {
-    val f = rootProject.file("local.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
-}.getProperty("MAPS_API_KEY") ?: ""
 
 android {
     namespace = "com.fatcorn753.tabiato"
@@ -23,9 +14,8 @@ android {
         applicationId = "com.fatcorn753.tabiato"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
-        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     buildTypes {
@@ -87,8 +77,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
 
     implementation(libs.play.services.location)
-    implementation(libs.play.services.maps)
-    implementation(libs.maps.compose)
+    implementation(libs.osmdroid.android)
 
     implementation(libs.coil.compose)
 

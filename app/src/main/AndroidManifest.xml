@@ -37,12 +37,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Tabiato">
 
-        <!-- キーは local.properties の MAPS_API_KEY から入る。未設定なら地図はグレーのままだが
-             ビルドは通るので、メッシュ側の開発はキー無しで進められる。 -->
-        <meta-data
-            android:name="com.google.android.geo.API_KEY"
-            android:value="${MAPS_API_KEY}" />
-
         <activity
             android:name=".MainActivity"
             android:exported="true"

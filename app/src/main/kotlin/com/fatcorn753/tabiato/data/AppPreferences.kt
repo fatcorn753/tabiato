@@ -21,11 +21,11 @@ enum class TrackingMode(val label: String, val description: String) {
     HIGH_ACCURACY("高精度", "約5秒・10mごと（散歩や旅行で細かく記録）"),
 }
 
-/** 地図の背景タイプ。 */
+/** 地図の背景タイプ（すべて API キー不要）。 */
 enum class MapStyleType(val label: String) {
-    NORMAL("標準"),
-    SATELLITE("航空写真"),
-    TERRAIN("地形"),
+    OSM("標準"),
+    GSI_PALE("淡色"),
+    GSI_PHOTO("航空写真"),
 }
 
 /** メッシュの塗り色プリセット（RGB、不透明度は固定 0x80）。 */
@@ -42,7 +42,7 @@ data class UserSettings(
     val trackingEnabled: Boolean = false,
     val trackingMode: TrackingMode = TrackingMode.BALANCED,
     val renderMode: RenderMode = RenderMode.FILL,
-    val mapStyle: MapStyleType = MapStyleType.NORMAL,
+    val mapStyle: MapStyleType = MapStyleType.OSM,
     val meshColor: MeshColorPreset = MeshColorPreset.MINT,
     val fogOpacity: Float = 0.7f,
     val showPhotoPins: Boolean = true,
@@ -55,7 +55,7 @@ class AppPreferences(private val context: Context) {
             trackingEnabled = prefs[KEY_TRACKING_ENABLED] ?: false,
             trackingMode = enumOrDefault(prefs[KEY_TRACKING_MODE], TrackingMode.BALANCED),
             renderMode = enumOrDefault(prefs[KEY_RENDER_MODE], RenderMode.FILL),
-            mapStyle = enumOrDefault(prefs[KEY_MAP_STYLE], MapStyleType.NORMAL),
+            mapStyle = enumOrDefault(prefs[KEY_MAP_STYLE], MapStyleType.OSM),
             meshColor = enumOrDefault(prefs[KEY_MESH_COLOR], MeshColorPreset.MINT),
             fogOpacity = (prefs[KEY_FOG_OPACITY] ?: 0.7f).coerceIn(0.35f, 0.92f),
             showPhotoPins = prefs[KEY_SHOW_PHOTO_PINS] ?: true,
