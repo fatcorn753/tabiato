@@ -53,3 +53,21 @@ data class TrackPointEntity(
     /** 誤差が大きくて塗りには使わなかった点も、後で見直せるよう記録だけはしておく。 */
     @ColumnInfo(name = "used_for_paint") val usedForPaint: Boolean,
 )
+
+/**
+ * 端末内の位置情報付き写真から抽出したピン。
+ * 過去の写真からメッシュを埋める機能と、地図上での写真ピン表示の両方に使う。
+ */
+@Entity(
+    tableName = "photo_pin",
+    indices = [Index("cell_key"), Index("taken_at")],
+)
+data class PhotoPinEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "content_uri") val contentUri: String,
+    val latitude: Double,
+    val longitude: Double,
+    @ColumnInfo(name = "cell_key") val cellKey: Long,
+    @ColumnInfo(name = "taken_at") val takenAt: Long,
+    @ColumnInfo(name = "display_name") val displayName: String,
+)

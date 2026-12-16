@@ -77,6 +77,9 @@ interface VisitDao {
     @Insert
     suspend fun insertTrackPoint(point: TrackPointEntity)
 
+    @Insert
+    suspend fun insertTrackPoints(points: List<TrackPointEntity>)
+
     @Query("SELECT COUNT(*) FROM track_point")
     suspend fun trackPointCount(): Int
 
@@ -87,11 +90,28 @@ interface VisitDao {
     @Query("SELECT * FROM track_point ORDER BY time_millis DESC LIMIT 1")
     suspend fun latestTrackPoint(): TrackPointEntity?
 
-    /** メッシュ幅を変えて塗り直すときに使う。時系列順に取り出す。 */
+    /** メッシュ幅を変えて塗り直すときや GPX エクスポートに使う。時系列順に取り出す。 */
     @Query("SELECT * FROM track_point WHERE time_millis BETWEEN :from AND :to ORDER BY time_millis ASC")
     suspend fun trackPointsBetween(from: Long, to: Long): List<TrackPointEntity>
+
+    @Query("SELECT * FROM track_point ORDER BY time_millis ASC")
+    suspend fun allTrackPoints(): List<TrackPointEntity>
 
     /** メッシュ幅を変えたときなど、作り直しのために消す。生の軌跡は消さない。 */
     @Query("DELETE FROM visited_cell WHERE zoom = :zoom")
     suspend fun deleteCells(zoom: Int)
+
+    // ---- 写真ピン -----------------------------------------------------------
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPhotoPins(pins: List<PhotoPinEntity>)
+
+    @Query("SELECT * FROM photo_pin ORDER BY taken_at DESC")
+    fun observePhotoPins(): Flow<List<PhotoPinEntity>>
+
+    @Query("SELECT * FROM photo_pin ORDER BY taken_at ASC")
+    suspend fun loadPhotoPins(): List<PhotoPinEntity>
+
+    @Query("SELECT COUNT(*) FROM photo_pin")
+    fun observePhotoPinCount(): Flow<Int>
 }

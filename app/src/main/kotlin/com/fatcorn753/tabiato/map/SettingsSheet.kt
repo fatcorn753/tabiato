@@ -13,21 +13,30 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +51,7 @@ import com.fatcorn753.tabiato.data.MeshColorPreset
 import com.fatcorn753.tabiato.data.TrackingMode
 import com.fatcorn753.tabiato.data.UserSettings
 import com.fatcorn753.tabiato.mesh.RenderMode
+import com.fatcorn753.tabiato.photo.PhotoScanResult
 import com.fatcorn753.tabiato.track.LocationPermissionState
 import com.fatcorn753.tabiato.track.PermissionStep
 import kotlin.math.roundToInt
@@ -51,11 +61,21 @@ import kotlin.math.roundToInt
 fun SettingsBottomSheet(
     settings: UserSettings,
     permissions: LocationPermissionState,
+    photoPinCount: Int,
+    isScanningPhotos: Boolean,
+    photoScanProgress: PhotoScanResult?,
+    isBusyDataOp: Boolean,
+    statusMessage: String?,
     onTrackingModeChange: (TrackingMode) -> Unit,
     onRenderModeChange: (RenderMode) -> Unit,
     onMapStyleChange: (MapStyleType) -> Unit,
     onMeshColorChange: (MeshColorPreset) -> Unit,
     onFogOpacityChange: (Float) -> Unit,
+    onShowPhotoPinsChange: (Boolean) -> Unit,
+    onScanPhotos: () -> Unit,
+    onImportGpx: () -> Unit,
+    onExportGpx: () -> Unit,
+    onRebuildCells: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -73,6 +93,21 @@ fun SettingsBottomSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
+
+            statusMessage?.let { msg ->
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
 
             // 1. 記録モード
             SettingSection(title = "記録モード") {
@@ -217,7 +252,127 @@ fun SettingsBottomSheet(
 
             HorizontalDivider()
 
-            // 5. 権限ステータス
+            // 5. 写真（EXIF）連携
+            SettingSection(title = "写真から足跡を取り込む") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "地図上に写真ピンを表示",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = "取り込み済み: %,d 枚".format(photoPinCount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = settings.showPhotoPins,
+                        onCheckedChange = onShowPhotoPinsChange,
+                    )
+                }
+
+                if (isScanningPhotos) {
+                    val prog = photoScanProgress
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (prog != null && prog.totalCount > 0) {
+                            LinearProgressIndicator(
+                                progress = { prog.scannedCount.toFloat() / prog.totalCount.toFloat() },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = "スキャン中: %,d / %,d 枚（GPS付き %,d 枚）".format(
+                                    prog.scannedCount,
+                                    prog.totalCount,
+                                    prog.matchedWithGps,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = "端末の写真を検索中...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = onScanPhotos,
+                        enabled = !isBusyDataOp,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("位置情報つき写真をスキャン")
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // 6. データ管理（GPX インポート / エクスポート / 再計算）
+            SettingSection(title = "データ管理・GPX 連携") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onImportGpx,
+                        enabled = !isBusyDataOp && !isScanningPhotos,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileUpload,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("GPX 読込")
+                    }
+                    OutlinedButton(
+                        onClick = onExportGpx,
+                        enabled = !isBusyDataOp && !isScanningPhotos,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FileDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("GPX 書出")
+                    }
+                }
+
+                TextButton(
+                    onClick = onRebuildCells,
+                    enabled = !isBusyDataOp && !isScanningPhotos,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("生ログと写真からメッシュを再計算")
+                }
+            }
+
+            HorizontalDivider()
+
+            // 7. 権限ステータス
             SettingSection(title = "バックグラウンド記録の権限") {
                 val isReady = permissions.step == PermissionStep.Ready
                 val statusText = when (permissions.step) {

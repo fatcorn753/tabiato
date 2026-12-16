@@ -1,6 +1,8 @@
 package com.fatcorn753.tabiato.map
 
 import android.annotation.SuppressLint
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,25 +64,37 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fatcorn753.tabiato.R
 import com.fatcorn753.tabiato.data.AppPreferences
 import com.fatcorn753.tabiato.data.FootprintRepository
+import com.fatcorn753.tabiato.data.GpxCodec
 import com.fatcorn753.tabiato.data.MapStyleType
+import com.fatcorn753.tabiato.data.PhotoPinEntity
 import com.fatcorn753.tabiato.data.UserSettings
 import com.fatcorn753.tabiato.mesh.MeshRasterizer
 import com.fatcorn753.tabiato.mesh.MeshStyle
 import com.fatcorn753.tabiato.mesh.RenderMode
+import com.fatcorn753.tabiato.photo.PhotoScanResult
+import com.fatcorn753.tabiato.photo.PhotoScanner
 import com.fatcorn753.tabiato.track.LocationPermissionState
 import com.fatcorn753.tabiato.track.PermissionStep
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.maps.CameraUpdateFactory
+import com.google.android.gms.maps.model.BitmapDescriptorFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
 import com.google.maps.android.compose.MapType
 import com.google.maps.android.compose.MapUiSettings
+import com.google.maps.android.compose.Marker
+import com.google.maps.android.compose.MarkerState
 import com.google.maps.android.compose.TileOverlay
 import com.google.maps.android.compose.rememberCameraPositionState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 @SuppressLint("MissingPermission")
 @Composable
@@ -102,6 +116,8 @@ fun MapScreen(
     val totalVisits by repository.totalVisits.collectAsStateWithLifecycle(initialValue = 0)
     val maxVisitCount by repository.maxVisitCount.collectAsStateWithLifecycle(initialValue = 0)
     val trackPointCount by repository.trackPointCount.collectAsStateWithLifecycle(initialValue = 0)
+    val photoPinCount by repository.photoPinCount.collectAsStateWithLifecycle(initialValue = 0)
+    val photoPins by repository.photoPins.collectAsStateWithLifecycle(initialValue = emptyList())
     val firstRecordedAt by repository.firstRecordedAt.collectAsStateWithLifecycle(initialValue = null)
 
     // 日付を跨いでアプリに戻ってきたときも「今日の新規」などが更新されるようにする。
@@ -121,7 +137,106 @@ fun MapScreen(
 
     var showStatsSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var selectedPhotos by remember { mutableStateOf<List<PhotoPinEntity>?>(null) }
     var permissionBannerDismissed by remember { mutableStateOf(false) }
+
+    var isScanningPhotos by remember { mutableStateOf(false) }
+    var photoScanProgress by remember { mutableStateOf<PhotoScanResult?>(null) }
+    var isBusyDataOp by remember { mutableStateOf(false) }
+    var settingsStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    fun launchPhotoScan() {
+        if (isScanningPhotos) return
+        scope.launch {
+            isScanningPhotos = true
+            photoScanProgress = null
+            settingsStatusMessage = null
+            try {
+                val res = PhotoScanner.scanAndImport(context, repository) { prog ->
+                    photoScanProgress = prog
+                }
+                settingsStatusMessage =
+                    "写真スキャン完了: %,d枚確認・GPS付き%,d枚・新規 +%,dマス".format(
+                        res.scannedCount,
+                        res.matchedWithGps,
+                        res.newCellsAdded,
+                    )
+            } catch (e: Exception) {
+                settingsStatusMessage = "写真スキャンに失敗しました: ${e.message ?: "不明なエラー"}"
+            } finally {
+                isScanningPhotos = false
+            }
+        }
+    }
+
+    val photoPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        if (PhotoScanner.hasPhotoPermissions(context)) {
+            launchPhotoScan()
+        } else {
+            settingsStatusMessage = "写真の位置情報を読み取る権限が許可されませんでした"
+        }
+    }
+
+    val gpxImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBusyDataOp = true
+            settingsStatusMessage = "GPX を読み込み中..."
+            try {
+                val fixes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { GpxCodec.parse(it) }
+                        ?: emptyList()
+                }
+                if (fixes.isEmpty()) {
+                    settingsStatusMessage = "GPX から有効な位置情報が見つかりませんでした"
+                } else {
+                    val res = withContext(Dispatchers.IO) { repository.importFixes(fixes) }
+                    settingsStatusMessage =
+                        "GPX 取り込み完了: %,d点読込・新規 +%,dマス".format(
+                            res.importedPoints,
+                            res.newCellsAdded,
+                        )
+                }
+            } catch (e: Exception) {
+                settingsStatusMessage = "GPX の読み込みに失敗しました: ${e.message ?: "形式エラー"}"
+            } finally {
+                isBusyDataOp = false
+            }
+        }
+    }
+
+    val gpxExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/gpx+xml"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isBusyDataOp = true
+            settingsStatusMessage = "GPX を書き出し中..."
+            try {
+                val count = withContext(Dispatchers.IO) {
+                    val points = repository.allTrackPoints()
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        GpxCodec.export(points, out)
+                    }
+                    points.size
+                }
+                settingsStatusMessage = "GPX 書き出し完了（%,d点の軌跡）".format(count)
+            } catch (e: Exception) {
+                settingsStatusMessage = "GPX の書き出しに失敗しました: ${e.message ?: "不明なエラー"}"
+            } finally {
+                isBusyDataOp = false
+            }
+        }
+    }
+
+    // 同じセルの写真は1本のピンにまとめて描画負荷を抑える（最大300箇所）。
+    val groupedPhotoPins = remember(photoPins) {
+        photoPins.groupBy { it.cellKey }.values.take(MAX_MAP_PHOTO_PINS)
+    }
 
     val meshStyle = remember(settings.renderMode, settings.meshColor, settings.fogOpacity) {
         MeshStyle(
@@ -194,6 +309,27 @@ fun MapScreen(
             ),
         ) {
             TileOverlay(tileProvider = tileProvider)
+
+            if (settings.showPhotoPins && groupedPhotoPins.isNotEmpty()) {
+                val pinIcon = remember {
+                    BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_ORANGE)
+                }
+                groupedPhotoPins.forEach { group ->
+                    val rep = group.first()
+                    val markerState = remember(rep.cellKey) {
+                        MarkerState(position = LatLng(rep.latitude, rep.longitude))
+                    }
+                    Marker(
+                        state = markerState,
+                        title = if (group.size == 1) "写真" else "写真 ${group.size}枚",
+                        icon = pinIcon,
+                        onClick = {
+                            selectedPhotos = group
+                            true
+                        },
+                    )
+                }
+            }
         }
 
         // 上部オーバーレイ: 権限案内バナー + 記録状態バッジ / 右上操作ボタン
@@ -347,6 +483,13 @@ fun MapScreen(
         }
     }
 
+    selectedPhotos?.let { photos ->
+        PhotoPreviewBottomSheet(
+            photos = photos,
+            onDismiss = { selectedPhotos = null },
+        )
+    }
+
     if (showStatsSheet) {
         StatsBottomSheet(
             stats = FootprintStats(
@@ -358,6 +501,7 @@ fun MapScreen(
                 totalVisits = totalVisits,
                 maxVisitCount = maxVisitCount,
                 trackPointCount = trackPointCount,
+                photoPinCount = photoPinCount,
                 firstRecordedAt = firstRecordedAt,
             ),
             onDismiss = { showStatsSheet = false },
@@ -368,11 +512,43 @@ fun MapScreen(
         SettingsBottomSheet(
             settings = settings,
             permissions = permissions,
+            photoPinCount = photoPinCount,
+            isScanningPhotos = isScanningPhotos,
+            photoScanProgress = photoScanProgress,
+            isBusyDataOp = isBusyDataOp,
+            statusMessage = settingsStatusMessage,
             onTrackingModeChange = { scope.launch { preferences.setTrackingMode(it) } },
             onRenderModeChange = { scope.launch { preferences.setRenderMode(it) } },
             onMapStyleChange = { scope.launch { preferences.setMapStyle(it) } },
             onMeshColorChange = { scope.launch { preferences.setMeshColor(it) } },
             onFogOpacityChange = { scope.launch { preferences.setFogOpacity(it) } },
+            onShowPhotoPinsChange = { scope.launch { preferences.setShowPhotoPins(it) } },
+            onScanPhotos = {
+                if (PhotoScanner.hasPhotoPermissions(context)) {
+                    launchPhotoScan()
+                } else {
+                    photoPermissionLauncher.launch(PhotoScanner.requiredPermissions())
+                }
+            },
+            onImportGpx = { gpxImportLauncher.launch(arrayOf("*/*")) },
+            onExportGpx = {
+                val date = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                gpxExportLauncher.launch("tabiato_$date.gpx")
+            },
+            onRebuildCells = {
+                scope.launch {
+                    isBusyDataOp = true
+                    settingsStatusMessage = "メッシュを再計算中..."
+                    try {
+                        val total = withContext(Dispatchers.IO) { repository.rebuildCellsFromLogs() }
+                        settingsStatusMessage = "再計算完了（合計 %,d マス）".format(total)
+                    } catch (e: Exception) {
+                        settingsStatusMessage = "再計算に失敗しました: ${e.message ?: "不明なエラー"}"
+                    } finally {
+                        isBusyDataOp = false
+                    }
+                }
+            },
             onDismiss = { showSettingsSheet = false },
         )
     }
@@ -550,7 +726,6 @@ private fun startOfWeek(): Long {
     cal.set(Calendar.MINUTE, 0)
     cal.set(Calendar.SECOND, 0)
     cal.set(Calendar.MILLISECOND, 0)
-    // 日曜日に月曜へ戻すと未来になる端末環境への安全策
     if (cal.timeInMillis > System.currentTimeMillis()) {
         cal.add(Calendar.DAY_OF_YEAR, -7)
     }
@@ -569,6 +744,7 @@ private fun startOfMonth(): Long {
 
 private val TOKYO = LatLng(35.681236, 139.767125)
 private const val DEFAULT_ZOOM = 15f
+private const val MAX_MAP_PHOTO_PINS = 300
 
 /** 下部のカードが覆う高さ。地図SDK のロゴをこの上に逃がす。 */
 private val CARD_RESERVED_HEIGHT = 160.dp

@@ -32,6 +32,7 @@ data class FootprintStats(
     val totalVisits: Int,
     val maxVisitCount: Int,
     val trackPointCount: Int,
+    val photoPinCount: Int,
     val firstRecordedAt: Long?,
 )
 
@@ -100,6 +101,7 @@ fun StatsBottomSheet(
                 DetailRow("累計訪問回数", "%,d 回".format(stats.totalVisits))
                 DetailRow("最も通ったマス", "%,d 回".format(stats.maxVisitCount))
                 DetailRow("生の測位ログ", "%,d 点".format(stats.trackPointCount))
+                DetailRow("位置情報つき写真", "%,d 枚".format(stats.photoPinCount))
                 stats.firstRecordedAt?.let { firstAt ->
                     val formatted = SimpleDateFormat("yyyy/MM/dd", Locale.JAPAN).format(Date(firstAt))
                     DetailRow("記録開始日", formatted)

@@ -45,6 +45,7 @@ data class UserSettings(
     val mapStyle: MapStyleType = MapStyleType.NORMAL,
     val meshColor: MeshColorPreset = MeshColorPreset.MINT,
     val fogOpacity: Float = 0.7f,
+    val showPhotoPins: Boolean = true,
 )
 
 class AppPreferences(private val context: Context) {
@@ -57,6 +58,7 @@ class AppPreferences(private val context: Context) {
             mapStyle = enumOrDefault(prefs[KEY_MAP_STYLE], MapStyleType.NORMAL),
             meshColor = enumOrDefault(prefs[KEY_MESH_COLOR], MeshColorPreset.MINT),
             fogOpacity = (prefs[KEY_FOG_OPACITY] ?: 0.7f).coerceIn(0.35f, 0.92f),
+            showPhotoPins = prefs[KEY_SHOW_PHOTO_PINS] ?: true,
         )
     }
 
@@ -86,6 +88,10 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { it[KEY_FOG_OPACITY] = opacity.coerceIn(0.35f, 0.92f) }
     }
 
+    suspend fun setShowPhotoPins(show: Boolean) {
+        context.dataStore.edit { it[KEY_SHOW_PHOTO_PINS] = show }
+    }
+
     private inline fun <reified T : Enum<T>> enumOrDefault(name: String?, default: T): T =
         if (name == null) default else runCatching { enumValueOf<T>(name) }.getOrDefault(default)
 
@@ -96,5 +102,6 @@ class AppPreferences(private val context: Context) {
         private val KEY_MAP_STYLE = stringPreferencesKey("map_style")
         private val KEY_MESH_COLOR = stringPreferencesKey("mesh_color")
         private val KEY_FOG_OPACITY = floatPreferencesKey("fog_opacity")
+        private val KEY_SHOW_PHOTO_PINS = booleanPreferencesKey("show_photo_pins")
     }
 }
