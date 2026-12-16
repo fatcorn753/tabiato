@@ -70,6 +70,13 @@ class TrackPainter(
         last = null
     }
 
+    /** サービス再起動時などに直近の測位を引き継ぎ、補間が途切れないようにする。 */
+    fun restoreLast(fix: Fix) {
+        if (fix.accuracyMeters <= config.maxAccuracyMeters) {
+            last = fix
+        }
+    }
+
     fun accept(fix: Fix): PaintResult {
         if (fix.accuracyMeters > config.maxAccuracyMeters) {
             // last は更新しない。誤差の大きい点を基点にすると次の線が曲がるため。

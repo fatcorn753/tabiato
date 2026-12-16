@@ -61,6 +61,7 @@ import kotlin.math.roundToInt
 fun SettingsBottomSheet(
     settings: UserSettings,
     permissions: LocationPermissionState,
+    isBatteryOptimizationIgnored: Boolean,
     photoPinCount: Int,
     isScanningPhotos: Boolean,
     photoScanProgress: PhotoScanResult?,
@@ -76,6 +77,7 @@ fun SettingsBottomSheet(
     onImportGpx: () -> Unit,
     onExportGpx: () -> Unit,
     onRebuildCells: () -> Unit,
+    onRequestIgnoreBatteryOptimization: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -372,8 +374,8 @@ fun SettingsBottomSheet(
 
             HorizontalDivider()
 
-            // 7. 権限ステータス
-            SettingSection(title = "バックグラウンド記録の権限") {
+            // 7. 権限・バックグラウンド安定動作ステータス
+            SettingSection(title = "バックグラウンド記録の権限・安定動作") {
                 val isReady = permissions.step == PermissionStep.Ready
                 val statusText = when (permissions.step) {
                     PermissionStep.Ready -> "常に許可・通知ともに設定済み"
@@ -421,6 +423,54 @@ fun SettingsBottomSheet(
                         }
                     }
                 }
+
+                // バッテリー最適化（Doze）の除外確認
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = if (isBatteryOptimizationIgnored) {
+                                Icons.Rounded.CheckCircle
+                            } else {
+                                Icons.Rounded.WarningAmber
+                            },
+                            contentDescription = null,
+                            tint = if (isBatteryOptimizationIgnored) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.tertiary
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Text(
+                            text = if (isBatteryOptimizationIgnored) {
+                                "バッテリー制限なし（画面消灯中も安定記録）"
+                            } else {
+                                "バッテリー最適化が有効（記録が止まる場合あり）"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (!isBatteryOptimizationIgnored) {
+                        TextButton(onClick = onRequestIgnoreBatteryOptimization) {
+                            Text("解除する")
+                        }
+                    }
+                }
+
+                Text(
+                    text = "※ 同じ場所に5分以上留まると自動で滞在省電力（3分間隔）へ切り替わり、動き出すと自動で復帰します。電池残量15%以下でも省電力に自動切替されます。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             Spacer(Modifier.height(4.dp))

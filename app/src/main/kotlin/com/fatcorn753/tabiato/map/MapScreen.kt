@@ -73,8 +73,10 @@ import com.fatcorn753.tabiato.mesh.MeshStyle
 import com.fatcorn753.tabiato.mesh.RenderMode
 import com.fatcorn753.tabiato.photo.PhotoScanResult
 import com.fatcorn753.tabiato.photo.PhotoScanner
+import com.fatcorn753.tabiato.track.BatteryOptimizationHelper
 import com.fatcorn753.tabiato.track.LocationPermissionState
 import com.fatcorn753.tabiato.track.PermissionStep
+import com.fatcorn753.tabiato.track.TrackingService
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.BitmapDescriptorFactory
@@ -111,6 +113,7 @@ fun MapScreen(
     val scope = rememberCoroutineScope()
 
     val settings by preferences.settings.collectAsStateWithLifecycle(initialValue = UserSettings())
+    val trackingProfile by TrackingService.profile.collectAsStateWithLifecycle()
     val index by repository.index.collectAsStateWithLifecycle()
     val cellCount by repository.cellCount.collectAsStateWithLifecycle(initialValue = 0)
     val totalVisits by repository.totalVisits.collectAsStateWithLifecycle(initialValue = 0)
@@ -120,14 +123,18 @@ fun MapScreen(
     val photoPins by repository.photoPins.collectAsStateWithLifecycle(initialValue = emptyList())
     val firstRecordedAt by repository.firstRecordedAt.collectAsStateWithLifecycle(initialValue = null)
 
-    // 日付を跨いでアプリに戻ってきたときも「今日の新規」などが更新されるようにする。
+    // 日付を跨いでアプリに戻ってきたときも「今日の新規」やバッテリー最適化状態が更新されるようにする。
     var todayStart by remember { mutableLongStateOf(startOfToday()) }
     var weekStart by remember { mutableLongStateOf(startOfWeek()) }
     var monthStart by remember { mutableLongStateOf(startOfMonth()) }
+    var isBatteryOptimizationIgnored by remember {
+        mutableStateOf(BatteryOptimizationHelper.isIgnoringOptimizations(context))
+    }
     LifecycleResumeEffect(Unit) {
         todayStart = startOfToday()
         weekStart = startOfWeek()
         monthStart = startOfMonth()
+        isBatteryOptimizationIgnored = BatteryOptimizationHelper.isIgnoringOptimizations(context)
         onPauseOrDispose { }
     }
 
@@ -348,7 +355,7 @@ fun MapScreen(
             ) {
                 StatusPill(
                     isTracking = isTracking,
-                    modeLabel = settings.trackingMode.label,
+                    modeLabel = trackingProfile.statusLabel,
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -512,6 +519,7 @@ fun MapScreen(
         SettingsBottomSheet(
             settings = settings,
             permissions = permissions,
+            isBatteryOptimizationIgnored = isBatteryOptimizationIgnored,
             photoPinCount = photoPinCount,
             isScanningPhotos = isScanningPhotos,
             photoScanProgress = photoScanProgress,
@@ -548,6 +556,9 @@ fun MapScreen(
                         isBusyDataOp = false
                     }
                 }
+            },
+            onRequestIgnoreBatteryOptimization = {
+                BatteryOptimizationHelper.requestIgnoreOptimizations(context)
             },
             onDismiss = { showSettingsSheet = false },
         )

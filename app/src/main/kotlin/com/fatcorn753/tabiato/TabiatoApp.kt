@@ -4,6 +4,7 @@ import android.app.Application
 import com.fatcorn753.tabiato.data.AppPreferences
 import com.fatcorn753.tabiato.data.FootprintRepository
 import com.fatcorn753.tabiato.data.TabiatoDatabase
+import com.fatcorn753.tabiato.track.TrackingService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,6 +27,15 @@ class TabiatoApp : Application() {
     override fun onCreate() {
         super.onCreate()
         // 起動直後に全マスをメモリへ。地図を開いた時点で待たされないようにする。
-        scope.launch { repository.load() }
+        scope.launch {
+            repository.load()
+            // OS のメモリ不足などで記録サービスが止まっていた場合、記録 ON 設定なら自動復帰する。
+            if (preferences.currentSettings().trackingEnabled &&
+                !TrackingService.isRunning.value &&
+                TrackingService.hasLocationPermission(this@TabiatoApp)
+            ) {
+                runCatching { TrackingService.start(this@TabiatoApp) }
+            }
+        }
     }
 }
