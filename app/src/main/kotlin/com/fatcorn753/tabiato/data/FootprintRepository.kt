@@ -14,8 +14,8 @@ import kotlinx.coroutines.sync.withLock
 /**
  * 足跡の保存と読み出し。
  *
- * 描画は「全マスをメモリに載せた索引」から行う。マス1個は Long 1個なので、
- * 20万マスでも 1.6MB しか使わず、タイルを描くたびに DB を叩かずに済む。
+ * 描画は「全マスをメモリに載せた索引」から行う。マス1個は Long + Short なので、
+ * 20万マスでも 約2MB しか使わず、タイルを描くたびに DB を叩かずに済む。
  * DB は起動時の読み込みと、増えたぶんの書き込みにだけ使う。
  */
 class FootprintRepository(
@@ -26,23 +26,34 @@ class FootprintRepository(
 ) {
 
     private val mutex = Mutex()
-    private val known = HashSet<Long>()
+    private val knownCounts = HashMap<Long, Int>()
+    private val lastVisitedAt = HashMap<Long, Long>()
 
     private val _index = MutableStateFlow(VisitedCellIndex.EMPTY)
 
-    /** 描画側はこれを見る。マスが増えると差し替わる。 */
+    /** 描画側はこれを見る。マスが増えるか訪問回数が増えると差し替わる。 */
     val index: StateFlow<VisitedCellIndex> = _index.asStateFlow()
 
     val cellCount: Flow<Int> get() = dao.observeCellCount(grid.zoom)
+    val totalVisits: Flow<Int> get() = dao.observeTotalVisits(grid.zoom)
+    val maxVisitCount: Flow<Int> get() = dao.observeMaxVisitCount(grid.zoom)
+    val firstRecordedAt: Flow<Long?> get() = dao.observeFirstRecordedAt(grid.zoom)
+    val trackPointCount: Flow<Int> get() = dao.observeTrackPointCount()
 
     fun newCellCountSince(since: Long): Flow<Int> = dao.observeNewCellCount(grid.zoom, since)
 
+    suspend fun latestTrackPoint(): TrackPointEntity? = dao.latestTrackPoint()
+
     /** 起動時に一度呼ぶ。 */
     suspend fun load() = mutex.withLock {
-        val keys = dao.loadCellKeys(grid.zoom)
-        known.clear()
-        known.addAll(keys)
-        _index.value = VisitedCellIndex.of(keys)
+        val summaries = dao.loadCellSummaries(grid.zoom)
+        knownCounts.clear()
+        lastVisitedAt.clear()
+        for (s in summaries) {
+            knownCounts[s.cellKey] = s.visitCount
+            lastVisitedAt[s.cellKey] = s.lastVisitedAt
+        }
+        _index.value = VisitedCellIndex.ofCounts(knownCounts)
     }
 
     /**
@@ -68,8 +79,13 @@ class FootprintRepository(
         mutex.withLock {
             val fresh = ArrayList<VisitedCellEntity>()
             val seen = ArrayList<Long>(result.cells.size)
+            var indexChanged = false
+
             for (key in result.cells) {
-                if (known.add(key)) {
+                val prevCount = knownCounts[key]
+                if (prevCount == null) {
+                    knownCounts[key] = 1
+                    lastVisitedAt[key] = fix.timeMillis
                     fresh += VisitedCellEntity(
                         zoom = grid.zoom,
                         cellKey = key,
@@ -77,18 +93,24 @@ class FootprintRepository(
                         lastVisitedAt = fix.timeMillis,
                         visitCount = 1,
                     )
+                    indexChanged = true
                 } else {
                     seen += key
+                    val prevTime = lastVisitedAt[key] ?: 0L
+                    if (fix.timeMillis - prevTime > revisitGapMillis) {
+                        knownCounts[key] = prevCount + 1
+                        lastVisitedAt[key] = fix.timeMillis
+                        indexChanged = true
+                    }
                 }
             }
 
             if (fresh.isNotEmpty()) dao.insertCells(fresh)
             if (seen.isNotEmpty()) dao.touchCells(grid.zoom, seen, fix.timeMillis, revisitGapMillis)
 
-            // 索引を作り直すのは新しいマスが出たときだけ。
-            // 見慣れた道を歩いている間は作り直しが走らない。
-            if (fresh.isNotEmpty()) {
-                _index.value = VisitedCellIndex.of(known)
+            // 索引を作り直すのは新しいマスが出たとき、または再訪回数が増えたときだけ。
+            if (indexChanged) {
+                _index.value = VisitedCellIndex.ofCounts(knownCounts)
             }
         }
     }

@@ -1,10 +1,18 @@
 package com.fatcorn753.tabiato.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
+
+/** 起動時にメモリ索引へ読み込むための軽量プロジェクション。 */
+data class CellVisitSummary(
+    @ColumnInfo(name = "cell_key") val cellKey: Long,
+    @ColumnInfo(name = "visit_count") val visitCount: Int,
+    @ColumnInfo(name = "last_visited_at") val lastVisitedAt: Long,
+)
 
 @Dao
 interface VisitDao {
@@ -14,6 +22,10 @@ interface VisitDao {
     /** 起動時に全マスを読み込み、メモリ上の索引を作る。20万マスでも 1.6MB 程度。 */
     @Query("SELECT cell_key FROM visited_cell WHERE zoom = :zoom")
     suspend fun loadCellKeys(zoom: Int): List<Long>
+
+    /** 起動時に全マスと訪問回数・最終訪問時刻を読み込む。ヒートマップ描画に使う。 */
+    @Query("SELECT cell_key, visit_count, last_visited_at FROM visited_cell WHERE zoom = :zoom")
+    suspend fun loadCellSummaries(zoom: Int): List<CellVisitSummary>
 
     /**
      * 新しく塗ったマスを追加する。
@@ -51,6 +63,15 @@ interface VisitDao {
     @Query("SELECT COUNT(*) FROM visited_cell WHERE zoom = :zoom AND first_visited_at >= :since")
     fun observeNewCellCount(zoom: Int, since: Long): Flow<Int>
 
+    @Query("SELECT COALESCE(SUM(visit_count), 0) FROM visited_cell WHERE zoom = :zoom")
+    fun observeTotalVisits(zoom: Int): Flow<Int>
+
+    @Query("SELECT COALESCE(MAX(visit_count), 0) FROM visited_cell WHERE zoom = :zoom")
+    fun observeMaxVisitCount(zoom: Int): Flow<Int>
+
+    @Query("SELECT MIN(first_visited_at) FROM visited_cell WHERE zoom = :zoom")
+    fun observeFirstRecordedAt(zoom: Int): Flow<Long?>
+
     // ---- 生の軌跡 -----------------------------------------------------------
 
     @Insert
@@ -58,6 +79,13 @@ interface VisitDao {
 
     @Query("SELECT COUNT(*) FROM track_point")
     suspend fun trackPointCount(): Int
+
+    @Query("SELECT COUNT(*) FROM track_point")
+    fun observeTrackPointCount(): Flow<Int>
+
+    /** 最後に記録した測位地点。起動時に現在地が取れない場合の初期カメラ位置に使う。 */
+    @Query("SELECT * FROM track_point ORDER BY time_millis DESC LIMIT 1")
+    suspend fun latestTrackPoint(): TrackPointEntity?
 
     /** メッシュ幅を変えて塗り直すときに使う。時系列順に取り出す。 */
     @Query("SELECT * FROM track_point WHERE time_millis BETWEEN :from AND :to ORDER BY time_millis ASC")

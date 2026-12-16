@@ -17,20 +17,23 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import com.fatcorn753.tabiato.MainActivity
+import com.fatcorn753.tabiato.R
+import com.fatcorn753.tabiato.TabiatoApp
+import com.fatcorn753.tabiato.data.TrackingMode
+import com.fatcorn753.tabiato.mesh.Fix
+import com.fatcorn753.tabiato.mesh.TrackPainter
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import com.fatcorn753.tabiato.MainActivity
-import com.fatcorn753.tabiato.R
-import com.fatcorn753.tabiato.TabiatoApp
-import com.fatcorn753.tabiato.mesh.Fix
-import com.fatcorn753.tabiato.mesh.TrackPainter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -44,6 +47,8 @@ class TrackingService : LifecycleService() {
     private lateinit var fused: FusedLocationProviderClient
     private lateinit var painter: TrackPainter
     private var requesting = false
+    private var currentMode: TrackingMode = TrackingMode.BALANCED
+    private var sessionNewCells = 0
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -57,6 +62,22 @@ class TrackingService : LifecycleService() {
         painter = TrackPainter(app().repository.grid)
         createChannel()
         _isRunning.value = true
+
+        // 設定画面で記録モード（省電力 / 高精度）が変更されたら即座に反映する。
+        lifecycleScope.launch {
+            app().preferences.settings
+                .map { it.trackingMode }
+                .distinctUntilChanged()
+                .collect { mode ->
+                    if (mode != currentMode || !requesting) {
+                        currentMode = mode
+                        if (requesting) {
+                            restartUpdates(mode)
+                        }
+                        updateNotification()
+                    }
+                }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -75,11 +96,20 @@ class TrackingService : LifecycleService() {
         )
 
         if (intent?.action == ACTION_STOP) {
-            stopSelf()
+            lifecycleScope.launch {
+                app().preferences.setTrackingEnabled(false)
+                stopSelf()
+            }
             return START_NOT_STICKY
         }
 
-        startUpdates()
+        lifecycleScope.launch {
+            app().preferences.setTrackingEnabled(true)
+            val mode = app().preferences.currentSettings().trackingMode
+            currentMode = mode
+            startUpdates(mode)
+            updateNotification()
+        }
         // 端末がメモリ不足でサービスを殺しても、余裕ができたら復帰させる。
         return START_STICKY
     }
@@ -93,7 +123,15 @@ class TrackingService : LifecycleService() {
         super.onDestroy()
     }
 
-    private fun startUpdates() {
+    private fun restartUpdates(mode: TrackingMode) {
+        if (requesting) {
+            fused.removeLocationUpdates(callback)
+            requesting = false
+        }
+        startUpdates(mode)
+    }
+
+    private fun startUpdates(mode: TrackingMode) {
         if (requesting) return
         if (!hasLocationPermission(this)) {
             Log.w(TAG, "位置情報の権限が無いので記録を開始できない")
@@ -101,14 +139,7 @@ class TrackingService : LifecycleService() {
             return
         }
 
-        val request = LocationRequest.Builder(PRIORITY, INTERVAL_MILLIS)
-            // 早く来るぶんには受け取る。他アプリが GPS を回していれば精度の良い点が只で手に入る。
-            .setMinUpdateIntervalMillis(MIN_INTERVAL_MILLIS)
-            // 立ち止まっている間は測位させない。常時記録の電池持ちはここで決まる。
-            .setMinUpdateDistanceMeters(MIN_DISTANCE_METERS)
-            // 精度が出るまで待たない。待つと最初の1点が数十秒遅れる。
-            .setWaitForAccurateLocation(false)
-            .build()
+        val request = buildLocationRequest(mode)
 
         try {
             fused.requestLocationUpdates(request, callback, mainLooper)
@@ -118,6 +149,26 @@ class TrackingService : LifecycleService() {
             Log.w(TAG, "位置情報の権限が取り消された", e)
             stopSelf()
         }
+    }
+
+    private fun buildLocationRequest(mode: TrackingMode): LocationRequest = when (mode) {
+        TrackingMode.BALANCED -> LocationRequest.Builder(
+            Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+            BALANCED_INTERVAL_MILLIS,
+        )
+            .setMinUpdateIntervalMillis(BALANCED_MIN_INTERVAL_MILLIS)
+            .setMinUpdateDistanceMeters(BALANCED_MIN_DISTANCE_METERS)
+            .setWaitForAccurateLocation(false)
+            .build()
+
+        TrackingMode.HIGH_ACCURACY -> LocationRequest.Builder(
+            Priority.PRIORITY_HIGH_ACCURACY,
+            HIGH_INTERVAL_MILLIS,
+        )
+            .setMinUpdateIntervalMillis(HIGH_MIN_INTERVAL_MILLIS)
+            .setMinUpdateDistanceMeters(HIGH_MIN_DISTANCE_METERS)
+            .setWaitForAccurateLocation(false)
+            .build()
     }
 
     private fun handleLocation(location: Location) {
@@ -130,12 +181,18 @@ class TrackingService : LifecycleService() {
         val result = painter.accept(fix)
 
         lifecycleScope.launch {
+            val before = app().repository.index.value.size
             app().repository.record(
                 fix = fix,
                 result = result,
                 speedMps = if (location.hasSpeed()) location.speed else null,
                 altitudeMeters = if (location.hasAltitude()) location.altitude else null,
             )
+            val added = (app().repository.index.value.size - before).coerceAtLeast(0)
+            if (added > 0) {
+                sessionNewCells += added
+                updateNotification()
+            }
         }
     }
 
@@ -155,6 +212,11 @@ class TrackingService : LifecycleService() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
+    private fun updateNotification() {
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, buildNotification())
+    }
+
     private fun buildNotification(): Notification {
         val open = PendingIntent.getActivity(
             this,
@@ -162,11 +224,23 @@ class TrackingService : LifecycleService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE,
         )
+        val stop = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, TrackingService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val text = if (sessionNewCells > 0) {
+            "${currentMode.label}モード・今回 +%,d マス開拓".format(sessionNewCells)
+        } else {
+            "${currentMode.label}モード・${getString(R.string.tracking_notification_text)}"
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.tracking_notification_title))
-            .setContentText(getString(R.string.tracking_notification_text))
+            .setContentText(text)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(open)
+            .addAction(0, getString(R.string.tracking_stop), stop)
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -184,14 +258,15 @@ class TrackingService : LifecycleService() {
         /** 画面のボタン表示に使う。 */
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
-        /**
-         * 省電力側に倒してある。Wi-Fi と基地局も併用するので誤差は 20〜60m 程度になるが、
-         * 1マスが約63mなので実用になる。GPS を回し続ける高精度指定は電池の減りが桁違い。
-         */
-        private val PRIORITY = Priority.PRIORITY_BALANCED_POWER_ACCURACY
-        private const val INTERVAL_MILLIS = 30_000L
-        private const val MIN_INTERVAL_MILLIS = 10_000L
-        private const val MIN_DISTANCE_METERS = 30f
+        // 省電力モード: Wi-Fi/基地局併用で電池消費を抑える。1マス約63mなので普段使いに十分。
+        private const val BALANCED_INTERVAL_MILLIS = 30_000L
+        private const val BALANCED_MIN_INTERVAL_MILLIS = 10_000L
+        private const val BALANCED_MIN_DISTANCE_METERS = 30f
+
+        // 高精度モード: 散歩や旅行など細かい道を綺麗に塗りたいとき用。
+        private const val HIGH_INTERVAL_MILLIS = 5_000L
+        private const val HIGH_MIN_INTERVAL_MILLIS = 2_000L
+        private const val HIGH_MIN_DISTANCE_METERS = 10f
 
         fun start(context: Context) {
             ContextCompat.startForegroundService(context, Intent(context, TrackingService::class.java))

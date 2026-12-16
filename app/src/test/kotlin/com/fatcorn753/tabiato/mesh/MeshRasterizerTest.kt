@@ -84,6 +84,44 @@ class MeshRasterizerTest {
         assertTrue("訪問済みが抜けていない", px.any { it == 0 })
     }
 
+    @Test
+    fun `ヒートマップモードでは訪問回数に応じた色で塗り分けられる`() {
+        val tileX = 1000
+        val tileY = 500
+        val c1 = MeshGrid.packCell(tileX * 8 + 1, tileY * 8 + 1)
+        val c2 = MeshGrid.packCell(tileX * 8 + 3, tileY * 8 + 1)
+        val c3 = MeshGrid.packCell(tileX * 8 + 5, tileY * 8 + 1)
+        val c4 = MeshGrid.packCell(tileX * 8 + 7, tileY * 8 + 1)
+
+        val index = VisitedCellIndex.ofCounts(mapOf(c1 to 1, c2 to 3, c3 to 7, c4 to 15))
+        assertEquals(1, index.visitCountOf(c1))
+        assertEquals(15, index.visitCountOf(c4))
+
+        val style = MeshStyle(mode = RenderMode.HEATMAP)
+        val px = MeshRasterizer(grid, style).rasterize(index, tileX, tileY, grid.zoom - 3, 256)!!
+
+        val expected = MeshStyle.DEFAULT_HEATMAP_COLORS.toSet()
+        val actual = px.filter { it != 0 }.toSet()
+        assertEquals("4段階のヒートマップ色がすべて描かれているべき", expected, actual)
+    }
+
+    @Test
+    fun `引いたズームでヒートマップのマスが重なると訪問回数が多い色が優先される`() {
+        val baseX = 8000
+        val baseY = 4000
+        // 同じ 1px に潰れる隣り合う2マスに、1回と12回を配置する。
+        val low = MeshGrid.packCell(baseX, baseY)
+        val high = MeshGrid.packCell(baseX + 1, baseY)
+        val index = VisitedCellIndex.ofCounts(mapOf(low to 1, high to 12))
+
+        val shift = 10
+        val style = MeshStyle(mode = RenderMode.HEATMAP)
+        val px = MeshRasterizer(grid, style).rasterize(index, baseX shr shift, baseY shr shift, grid.zoom - shift, 256)!!
+
+        val highColor = style.heatmapColorFor(12)
+        assertTrue("訪問回数が多いマス($highColor)が優先されて残るべき", px.any { it == highColor })
+    }
+
     // ---- 目視確認用の書き出し ------------------------------------------------
 
     /**
